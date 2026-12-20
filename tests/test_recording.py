@@ -117,3 +117,62 @@ def test_recording_session_continues_after_transcription_error():
     assert result.total_segments == 1
     assert writer.written == [["recovered"]]
     assert any(event_type == "transcription_failed" for event_type, _ in events)
+
+
+class _BufferingTranscriber:
+    """Holds back the text of every chunk until flush(), like the local backend."""
+
+    def __init__(self, *, fail_flush: bool = False):
+        self.held: list[str] = []
+        self.fail_flush = fail_flush
+
+    def __call__(self, wav_bytes, *, api_key, model, chunk_offset):
+        self.held.append(wav_bytes.decode("ascii"))
+        return [], UsageInfo(model=model)
+
+    def flush(self):
+        if self.fail_flush:
+            raise RuntimeError("decoder crashed")
+        segments = [TranscriptSegment("Speaker 1", " ".join(self.held), 0.0, 30.0)]
+        self.held = []
+        return segments
+
+
+def test_recording_session_writes_what_the_transcriber_flushes_at_the_end():
+    writer = _RecordingWriter()
+    events = []
+
+    session = RecordingSession(
+        Config(api_key="", output_path="transcript.txt"),
+        audio_module=SimpleNamespace(AudioRecorder=_FakeRecorder),
+        writer_factory=lambda fmt, path: writer,
+        transcribe=_BufferingTranscriber(),
+        event_callback=lambda event_type, payload: events.append((event_type, payload)),
+    )
+
+    result = session.run()
+
+    assert writer.written == [["chunk-0 chunk-1"]]
+    assert result.total_segments == 1
+    flushed = [payload for event_type, payload in events if event_type == "segments_written"]
+    assert flushed and flushed[-1]["chunk_index"] == 1
+    assert [event_type for event_type, _ in events][-2:] == ["segments_written", "recording_stopped"]
+
+
+def test_recording_session_reports_a_failed_flush_and_still_finishes():
+    writer = _RecordingWriter()
+    events = []
+
+    session = RecordingSession(
+        Config(api_key="", output_path="transcript.txt"),
+        audio_module=SimpleNamespace(AudioRecorder=_FakeRecorder),
+        writer_factory=lambda fmt, path: writer,
+        transcribe=_BufferingTranscriber(fail_flush=True),
+        event_callback=lambda event_type, payload: events.append((event_type, payload)),
+    )
+
+    result = session.run()
+
+    assert result.total_segments == 0
+    assert writer.finalized is True
+    assert ("transcription_failed", {"chunk_index": 1, "error": "decoder crashed"}) in events

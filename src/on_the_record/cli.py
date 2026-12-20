@@ -249,10 +249,31 @@ def _setup_logging() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _load_local_transcriber(*, diarize: bool):
+    """Create the on-device transcriber, downloading models on first use."""
+    try:
+        from on_the_record.local_transcribe import LocalTranscriber
+
+        transcriber = LocalTranscriber(diarize=diarize)
+        logger.info("Loading local Parakeet model (the first run downloads ~530 MB) …")
+        transcriber.load()
+    except Exception as exc:
+        print(f"Error: could not start local transcription: {exc}", file=sys.stderr)
+        sys.exit(1)
+    return transcriber
+
+
 def _cmd_start(args: argparse.Namespace) -> None:
     """Main recording + transcription loop."""
     include_system_audio, include_microphone = _resolve_audio_sources(args)
-    api_key = load_api_key()
+    local = getattr(args, "provider", "openai") == "local"
+    # Fail on a missing key or model before touching audio devices.
+    if local:
+        api_key = ""
+        transcribe = _load_local_transcriber(diarize=args.diarize)
+    else:
+        api_key = load_api_key()
+        transcribe = transcribe_chunk
     audio_module = _load_audio_module()
 
     # Resolve output path
@@ -267,8 +288,10 @@ def _cmd_start(args: argparse.Namespace) -> None:
         path = path.with_suffix(f".{args.format}")
 
     model = args.model
+    if local:
+        model = transcribe.model_name
     # If using the diarize model, force the model name
-    if args.diarize and "diarize" not in model:
+    elif args.diarize and "diarize" not in model:
         model = "gpt-4o-transcribe-diarize"
 
     config = Config(
@@ -286,7 +309,14 @@ def _cmd_start(args: argparse.Namespace) -> None:
     )
 
     logger.info("on-the-record v%s", __version__)
-    logger.info("Model:       %s", config.model)
+    if local:
+        logger.info(
+            "Model:       %s (on-device, speaker labels %s)",
+            config.model,
+            "on" if args.diarize else "off",
+        )
+    else:
+        logger.info("Model:       %s", config.model)
     logger.info("Output:      %s", config.output_path)
     logger.info("Format:      %s", config.output_format)
     logger.info("Chunk size:  %d s", config.chunk_seconds)
@@ -317,7 +347,7 @@ def _cmd_start(args: argparse.Namespace) -> None:
         config,
         audio_module=audio_module,
         writer_factory=get_writer,
-        transcribe=transcribe_chunk,
+        transcribe=transcribe,
         event_callback=_log_recording_event,
         poll_interval=_CAPTURE_POLL_INTERVAL,
     )
@@ -342,7 +372,9 @@ def _cmd_start(args: argparse.Namespace) -> None:
         result.total_segments,
         result.output_path,
     )
-    if result.usage is not None:
+    if local:
+        logger.info("Transcribed on-device: no API cost.")
+    elif result.usage is not None:
         u = result.usage
         logger.info(
             "Token usage: %d input / %d output — estimated cost: $%.4f USD",
@@ -701,10 +733,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Capture microphone only; do not record system/output audio.",
     )
     start.add_argument(
+        "--provider",
+        choices=("openai", "local"),
+        default="openai",
+        help=(
+            "Transcription backend: 'openai' (needs OPENAI_API_KEY) or 'local' "
+            "(free, on-device Parakeet, English; install with `uv sync --extra local`; "
+            "downloads ~530 MB of models on first use). Default: openai."
+        ),
+    )
+    start.add_argument(
         "-m",
         "--model",
         default=DEFAULT_MODEL,
-        help=f"OpenAI model (default: {DEFAULT_MODEL}).",
+        help=f"OpenAI model (default: {DEFAULT_MODEL}). Ignored with --provider local.",
     )
     start.add_argument(
         "--diarize",

@@ -17,6 +17,12 @@ dependencies = [
     "keyring>=24.0; sys_platform == 'win32'",
 ]
 
+[project.optional-dependencies]
+# On-device transcription with NVIDIA Parakeet (prototype): uv sync --extra local
+local = [
+    "sherpa-onnx>=2.0.4",
+]
+
 [project.scripts]
 on-the-record = "on_the_record.cli:main"
 on-the-record-engine = "on_the_record.app_engine:main"
@@ -39,4 +45,9 @@ dev = [
 ]
 build = [
     "pyinstaller>=6.16.0",
+]
+# Data loading for scripts/benchmark_local_stt.py
+benchmark = [
+    "pyarrow>=18.0,<23",  # 23+ needs NumPy 2; the project lock pins NumPy 1.26
+    "soundfile>=0.12",
 ]

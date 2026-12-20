@@ -135,6 +135,7 @@ class RecordingSession:
         )
         total_segments = 0
         total_usage: UsageInfo | None = None
+        last_chunk_index = -1
         start_time = time.monotonic()
 
         self._emit(
@@ -154,6 +155,7 @@ class RecordingSession:
                     self.recorder,
                     poll_interval=self.poll_interval,
                 ):
+                    last_chunk_index = chunk.chunk_index
                     self._emit(
                         "transcription_started",
                         chunk_index=chunk.chunk_index,
@@ -195,6 +197,30 @@ class RecordingSession:
                         self._emit(
                             "no_speech_detected",
                             chunk_index=chunk.chunk_index,
+                        )
+
+                # Transcribers that hold back audio across chunks (the local
+                # backend cuts at pauses) decode what they still hold.
+                flush = getattr(self.transcribe, "flush", None)
+                if callable(flush):
+                    try:
+                        segments = flush()
+                    except Exception as exc:
+                        logger.error("Transcription failed for the final audio: %s", exc)
+                        self._emit(
+                            "transcription_failed",
+                            chunk_index=last_chunk_index,
+                            error=str(exc),
+                        )
+                        segments = []
+                    if segments:
+                        writer.write_segments(segments)
+                        total_segments += len(segments)
+                        self._emit(
+                            "segments_written",
+                            chunk_index=last_chunk_index,
+                            segment_count=len(segments),
+                            segments=[asdict(segment) for segment in segments],
                         )
         except Exception as exc:
             self._emit("fatal_error", error=str(exc))

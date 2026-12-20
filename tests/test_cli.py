@@ -701,3 +701,90 @@ def test_config_obsidian_clear(monkeypatch, capsys):
     assert "Cleared Obsidian config" in capsys.readouterr().out
 
 
+
+
+# ---------------------------------------------------------------------------
+# --provider local
+# ---------------------------------------------------------------------------
+
+
+class _FakeLocalTranscriber:
+    model_name = "parakeet-tdt-0.6b-v2"
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, wav_bytes, *, api_key, model, chunk_offset):
+        self.calls.append((wav_bytes, api_key, model, chunk_offset))
+        return [TranscriptSegment("Speaker 1", "local text", chunk_offset, chunk_offset + 1)], UsageInfo(
+            model=self.model_name
+        )
+
+
+def test_start_local_provider_skips_api_key_and_uses_local_transcriber(monkeypatch):
+    args = _make_args()
+    args.provider = "local"
+    args.diarize = True
+    writer = _RecordingWriter()
+    transcriber = _FakeLocalTranscriber()
+    loaded_with = {}
+
+    class FakeRecorder:
+        def __init__(self, **kwargs):
+            pass
+
+        def stop(self):
+            return None
+
+        def record(self):
+            yield _FakeChunk(0)
+
+    def fake_load_local_transcriber(*, diarize):
+        loaded_with["diarize"] = diarize
+        return transcriber
+
+    def fail_load_api_key():
+        raise AssertionError("local provider must not require OPENAI_API_KEY")
+
+    monkeypatch.setattr(cli, "load_api_key", fail_load_api_key)
+    monkeypatch.setattr(cli, "_load_local_transcriber", fake_load_local_transcriber)
+    monkeypatch.setattr(
+        cli,
+        "_load_audio_module",
+        lambda: SimpleNamespace(AudioRecorder=FakeRecorder, _IS_MACOS=False, _sck_available=False),
+    )
+    monkeypatch.setattr(cli, "get_writer", lambda fmt, path: writer)
+    monkeypatch.setattr(cli.signal, "signal", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "load_gemini_api_key", lambda: None)
+
+    cli._cmd_start(args)
+
+    assert loaded_with == {"diarize": True}
+    assert transcriber.calls == [(b"chunk-0", "", "parakeet-tdt-0.6b-v2", 0.0)]
+    assert writer.written == [["local text"]]
+
+
+def test_start_local_provider_fails_before_audio_when_models_unavailable(monkeypatch):
+    from on_the_record import local_transcribe
+
+    args = _make_args()
+    args.provider = "local"
+
+    def fail_load(self):
+        raise RuntimeError("no sherpa-onnx")
+
+    def fail_audio():
+        raise AssertionError("audio must not load when the local model fails")
+
+    monkeypatch.setattr(local_transcribe.LocalTranscriber, "load", fail_load)
+    monkeypatch.setattr(cli, "_load_audio_module", fail_audio)
+
+    with pytest.raises(SystemExit):
+        cli._cmd_start(args)
+
+
+def test_parser_accepts_provider_local():
+    args = cli._build_parser().parse_args(["start", "--provider", "local", "--no-diarize"])
+
+    assert args.provider == "local"
+    assert args.diarize is False

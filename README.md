@@ -11,6 +11,7 @@ It is built as a cross-platform CLI for meetings, lectures, calls, videos, and a
 - Uses native ScreenCaptureKit on macOS 13+.
 - Uses WASAPI loopback on Windows and PulseAudio/PipeWire monitor sources on Linux.
 - Supports speaker diarization through OpenAI transcription models.
+- Can instead transcribe English for free on-device with NVIDIA Parakeet (prototype, CLI only; see [Free on-device transcription](#free-on-device-transcription-prototype)).
 - Skips silent chunks to reduce API cost.
 - Writes `txt`, `md`, or `json` transcripts.
 - Can generate Gemini Markdown study notes after recording.
@@ -20,7 +21,7 @@ It is built as a cross-platform CLI for meetings, lectures, calls, videos, and a
 
 - Python 3.10+
 - [uv](https://docs.astral.sh/uv/)
-- An OpenAI API key for transcription
+- An OpenAI API key for transcription (not needed with `--provider local`)
 - A Gemini API key only if you want study-document generation
 
 Set keys in your shell:
@@ -113,6 +114,34 @@ uv run on-the-record start --no-study-doc
 
 # Choose a study-note path
 uv run on-the-record start --study-output ./study-notes.md
+
+# Transcribe on-device for free (needs `uv sync --extra local`)
+uv run --extra local on-the-record start --provider local
+```
+
+## Free on-device transcription (prototype)
+
+`--provider local` transcribes English on your own CPU with [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). There is no API cost, no OpenAI key, and no audio leaves the machine.
+
+```bash
+uv sync --extra local
+uv run --extra local on-the-record start --provider local              # with speaker labels
+uv run --extra local on-the-record start --provider local --no-diarize # text only, a little faster
+```
+
+- The first run downloads about 530 MB of models (Parakeet int8, pyannote segmentation, TitaNet speaker embeddings) into `~/Library/Caches/on-the-record/models` on macOS, `%LOCALAPPDATA%\on-the-record\models` on Windows, or `~/.cache/on-the-record/models` on Linux. Set `ON_THE_RECORD_MODEL_DIR` to use another folder.
+- Speaker labels (`Speaker 1`, `Speaker 2`, …) stay consistent for the whole recording: each chunk's voices are matched against the voices already heard.
+- Words are never cut at chunk boundaries: each chunk is transcribed up to the last good pause, and the remainder (at most 5 s) is transcribed with the next chunk, or when you stop. Text therefore shows up a little later than with OpenAI.
+- English only for now. The multilingual Parakeet v3 (25 European languages) works with this pause-aligned chunking in the English benchmark, but it is not offered as an option yet and has not been tested on other languages.
+- Prototype limits:
+  - CLI only: the macOS menu bar app, Windows tray app and packaged executables still use OpenAI.
+  - Two similar-sounding voices can be merged into one speaker.
+  - Tested on clean read speech (LibriSpeech) and synthetic voices played through system audio, not yet on real meetings.
+
+Benchmark it on your own machine (downloads ~350 MB of LibriSpeech test-clean on first use):
+
+```bash
+uv run --extra local --group benchmark python scripts/benchmark_local_stt.py --json results.json
 ```
 
 ## Platform Setup
@@ -237,6 +266,7 @@ Options:
   --no-microphone              Capture system audio only
   --microphone-only            Capture microphone only
   --no-system-audio            Alias for --microphone-only
+  --provider {openai,local}    Transcription backend. Default: openai
   -m, --model MODEL            OpenAI model. Default: gpt-4o-transcribe
   --diarize                    Enable speaker diarization. Default
   --no-diarize                 Disable speaker diarization
@@ -408,6 +438,7 @@ Main modules:
 - `audio.py`: shared recorder and chunk behavior
 - `macos_audio.py`: ScreenCaptureKit backend
 - `transcribe.py`: OpenAI transcription integration
+- `local_transcribe.py`: on-device Parakeet transcription and speaker labels (prototype)
 - `study.py`: Gemini study-document generation
 - `obsidian.py`: Obsidian export config and copy logic
 - `writer.py`: `txt`, `md`, and `json` transcript writers
