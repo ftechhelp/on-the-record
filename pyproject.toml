@@ -1,6 +1,6 @@
 [project]
 name = "on-the-record"
-version = "0.1.0"
+version = "1.0.0"
 description = "Captures system audio and transcribes it with speaker labels, on-device by default (NVIDIA Parakeet) or with OpenAI"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -38,9 +38,11 @@ from __future__ import annotations
 import io
 import logging
 import os
+import ssl
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 import wave
 from collections.abc import Callable
@@ -228,9 +230,26 @@ def ensure_model(
     return target
 
 
+def _open_url(url: str):
+    """Open *url*, falling back to certifi's CA bundle if verification fails.
+
+    A packaged app on some Linux systems cannot find the system's CA
+    certificates; certifi (installed with the OpenAI client) ships its own.
+    """
+    try:
+        return urllib.request.urlopen(url, timeout=60)
+    except urllib.error.URLError as exc:
+        if not isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise
+        import certifi
+
+        context = ssl.create_default_context(cafile=certifi.where())
+        return urllib.request.urlopen(url, timeout=60, context=context)
+
+
 def _download(url: str, dest: Path, name: str, progress: ProgressCallback) -> None:
     partial = dest.with_name(dest.name + ".part")
-    with urllib.request.urlopen(url, timeout=60) as response, open(partial, "wb") as out:
+    with _open_url(url) as response, open(partial, "wb") as out:
         total = int(response.headers.get("Content-Length") or 0)
         done = 0
         while block := response.read(1 << 20):

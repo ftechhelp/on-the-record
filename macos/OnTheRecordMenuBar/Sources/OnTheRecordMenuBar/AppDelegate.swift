@@ -130,6 +130,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func loadEngineLaunchConfig() -> EngineLaunchConfig {
         let environment = ProcessInfo.processInfo.environment
+
+        // Release builds carry the engine inside the app
+        // (scripts/build_macos_app.sh --bundle-engine). ON_THE_RECORD_REPO_ROOT
+        // forces the development engine from a checkout instead.
+        if environment["ON_THE_RECORD_REPO_ROOT"] == nil,
+           let bundledEngine = Bundle.main.resourceURL?.appendingPathComponent("engine/on-the-record"),
+           FileManager.default.isExecutableFile(atPath: bundledEngine.path) {
+            return EngineLaunchConfig(
+                executablePath: bundledEngine.path,
+                arguments: ["engine"],
+                workingDirectory: engineWorkingDirectory()
+            )
+        }
+
         var repoRoot = environment["ON_THE_RECORD_REPO_ROOT"]
         var uvPath = environment["ON_THE_RECORD_UV_PATH"]
 
@@ -153,6 +167,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             arguments: ["uv", "run", "on-the-record-engine"],
             workingDirectory: workingDirectory
         )
+    }
+
+    /// ~/Library/Application Support/On The Record: a private working directory,
+    /// so the bundled engine never picks up an unrelated .env file.
+    private func engineWorkingDirectory() -> URL {
+        let fileManager = FileManager.default
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fileManager.homeDirectoryForCurrentUser
+        let directory = base.appendingPathComponent("On The Record", isDirectory: true)
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     @objc private func showWindow() {

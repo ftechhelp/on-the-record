@@ -3,7 +3,10 @@
 ; Requires dist\On The Record.exe (run scripts\build_windows_tray.py first).
 
 #define AppName "On The Record"
-#define AppVersion "0.1.0"
+; Release builds pass the version: iscc /DAppVersion=1.2.3 ...
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 #define AppPublisher "Vincent Fontaine"
 #define AppExeName "On The Record.exe"
 

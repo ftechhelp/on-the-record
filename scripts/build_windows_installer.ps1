@@ -7,7 +7,14 @@
 #         uv run python scripts/build_windows_tray.py
 #
 # Usage:
-#   powershell -File scripts\build_windows_installer.ps1
+#   powershell -File scripts\build_windows_installer.ps1 [-Version 1.2.3]
+#
+# -Version overrides the version in on-the-record.iss (release builds pass the
+# tag's version).
+
+param(
+    [string]$Version = ''
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -33,5 +40,12 @@ if (-not $isccPath) {
     throw "ISCC.exe not found on PATH or in standard install locations. Install Inno Setup from https://jrsoftware.org/isdl.php"
 }
 
-& $isccPath $script
+$isccArgs = @()
+if ($Version) {
+    $isccArgs += "/DAppVersion=$Version"
+}
+& $isccPath @isccArgs $script
+if ($LASTEXITCODE -ne 0) {
+    throw "ISCC.exe failed with exit code $LASTEXITCODE"
+}
 Write-Host "Installer written to $(Join-Path $repoRoot 'dist\installer')"

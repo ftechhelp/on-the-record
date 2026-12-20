@@ -222,6 +222,8 @@ __marimo__/
 #CUSTOM
 *.txt
 *.md
+# Release notes template used by .github/workflows/release.yml
+!.github/release-notes.md
 
 # Swift / macOS local builds
 .build/

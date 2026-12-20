@@ -2,8 +2,13 @@
 
 Subcommands
 -----------
-start          Begin recording and transcribing system audio.
-list-devices   Show available audio devices.
+start               Begin recording and transcribing system audio.
+study               Generate a Gemini study document from a transcript.
+config              Manage persistent settings.
+list-devices        Show available audio devices.
+test-audio          Record a few seconds and report audio levels.
+test-transcription  Check on-device transcription with the model's sample clip.
+engine              Run the JSON-lines engine (used by the macOS app).
 """
 
 from __future__ import annotations
@@ -939,12 +944,76 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ta.set_defaults(func=_cmd_test_audio)
 
+    # -- test-transcription --------------------------------------------------
+    tt = sub.add_parser(
+        "test-transcription",
+        help=(
+            "Check on-device transcription: download the model if needed and "
+            "transcribe its sample clip (no audio devices or API key needed)."
+        ),
+    )
+    tt.add_argument(
+        "--no-diarize",
+        action="store_false",
+        dest="diarize",
+        help="Skip speaker labels (and their models).",
+    )
+    tt.set_defaults(func=_cmd_test_transcription)
+
+    # -- engine --------------------------------------------------------------
+    engine = sub.add_parser(
+        "engine",
+        help="Run the JSON-lines engine used by the macOS app (internal).",
+    )
+    engine.set_defaults(func=_cmd_engine)
+
     return parser
 
 
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# ``test-transcription`` and ``engine`` commands
+# ---------------------------------------------------------------------------
+
+
+def _cmd_test_transcription(args: argparse.Namespace) -> None:
+    """Load the on-device model (downloading it if needed) and transcribe its sample clip."""
+    import time
+
+    from on_the_record.local_transcribe import model_path, wav_to_float32
+
+    transcriber = _load_local_transcriber(diarize=args.diarize)
+    samples_dir = model_path(transcriber.asr_spec, transcriber.model_dir) / "test_wavs"
+    clips = sorted(samples_dir.glob("*.wav"))
+    if not clips:
+        print(f"Error: no sample clip found in {samples_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    samples, sample_rate = wav_to_float32(clips[0].read_bytes())
+    start = time.perf_counter()
+    segments = transcriber.feed(samples, sample_rate, chunk_offset=0.0) + transcriber.flush()
+    elapsed = time.perf_counter() - start
+
+    if not any(segment.text.strip() for segment in segments):
+        print("Error: on-device transcription returned no text for the sample clip.", file=sys.stderr)
+        sys.exit(1)
+    for segment in segments:
+        print(f"{segment.speaker}: {segment.text}")
+    print(
+        f"OK: {transcriber.model_name} transcribed {len(samples) / sample_rate:.1f} s "
+        f"of audio in {elapsed:.2f} s on this machine."
+    )
+
+
+def _cmd_engine(args: argparse.Namespace) -> None:
+    """Run the JSON-lines engine; the bundled macOS app launches it this way."""
+    from on_the_record.app_engine import main as engine_main
+
+    engine_main()
 
 
 def main(argv: list[str] | None = None) -> None:

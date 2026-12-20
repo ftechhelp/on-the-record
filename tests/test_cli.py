@@ -836,3 +836,77 @@ def test_start_without_a_provider_uses_the_local_model_and_no_api_key(monkeypatc
     cli._cmd_start(args)
 
     assert loaded == {"diarize": False}
+
+
+# ---------------------------------------------------------------------------
+# test-transcription / engine
+# ---------------------------------------------------------------------------
+
+
+def _write_sample_wav(path, seconds=1.0):
+    import wave
+
+    import numpy as np
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes((np.sin(np.arange(int(16000 * seconds)) / 10) * 8000).astype("<i2").tobytes())
+
+
+class _FakeSampleTranscriber:
+    model_name = "parakeet-tdt-0.6b-v2"
+
+    def __init__(self, model_dir, text="hello world"):
+        from on_the_record.local_transcribe import PARAKEET_V2
+
+        self.asr_spec = PARAKEET_V2
+        self.model_dir = model_dir
+        self.text = text
+        self.fed = []
+
+    def feed(self, samples, sample_rate, *, chunk_offset):
+        self.fed.append((samples.size, sample_rate))
+        return [TranscriptSegment("Speaker 1", self.text, 0.0, 1.0)] if self.text else []
+
+    def flush(self):
+        return []
+
+
+def test_test_transcription_transcribes_the_model_sample(monkeypatch, tmp_path, capsys):
+    from on_the_record.local_transcribe import PARAKEET_V2
+
+    _write_sample_wav(tmp_path / PARAKEET_V2.name / "test_wavs" / "0.wav")
+    fake = _FakeSampleTranscriber(tmp_path)
+    monkeypatch.setattr(cli, "_load_local_transcriber", lambda *, diarize: fake)
+
+    cli.main(["test-transcription"])
+
+    out = capsys.readouterr().out
+    assert "Speaker 1: hello world" in out
+    assert out.strip().splitlines()[-1].startswith("OK: parakeet-tdt-0.6b-v2 transcribed 1.0 s")
+    assert fake.fed == [(16000, 16000)]
+
+
+def test_test_transcription_fails_when_the_sample_comes_back_empty(monkeypatch, tmp_path):
+    from on_the_record.local_transcribe import PARAKEET_V2
+
+    _write_sample_wav(tmp_path / PARAKEET_V2.name / "test_wavs" / "0.wav")
+    monkeypatch.setattr(cli, "_load_local_transcriber", lambda *, diarize: _FakeSampleTranscriber(tmp_path, text=""))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["test-transcription", "--no-diarize"])
+    assert exc.value.code == 1
+
+
+def test_engine_command_runs_the_json_lines_engine(monkeypatch):
+    from on_the_record import app_engine
+
+    ran = []
+    monkeypatch.setattr(app_engine, "main", lambda: ran.append(True))
+
+    cli.main(["engine"])
+
+    assert ran == [True]

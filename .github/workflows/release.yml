@@ -1,0 +1,252 @@
+# Build On The Record for macOS, Linux and Windows and publish a GitHub release.
+#
+# Push a tag to release:   git tag v1.0.0 && git push origin v1.0.0
+#   (the tag must match the version in pyproject.toml and src/on_the_record/__init__.py)
+# Run it by hand from the Actions tab to build without releasing; the apps are
+# then attached to the workflow run as artifacts.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The locked NumPy (1.26) ships wheels up to Python 3.12.
+  UV_PYTHON: "3.12"
+  PYTHONUTF8: "1"
+  # Bump the suffix when the on-device models change.
+  MODEL_CACHE_KEY: otr-models-parakeet-v2-titanet-small-pyannote-3.0
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version and match it against the tag
+        id: version
+        run: |
+          project=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          package=$(python3 -c 'import sys; sys.path.insert(0, "src"); import on_the_record; print(on_the_record.__version__)')
+          if [ "$project" != "$package" ]; then
+            echo "::error::pyproject.toml says $project but src/on_the_record/__init__.py says $package."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$project" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $project. Bump the version in pyproject.toml and src/on_the_record/__init__.py, or tag v$project."
+            exit 1
+          fi
+          echo "version=$project" >> "$GITHUB_OUTPUT"
+          echo "Version: $project"
+
+  test:
+    name: Tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --group dev
+      - run: uv run pytest
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group build
+
+      - name: Build the menu bar app with the engine inside
+        run: scripts/build_macos_app.sh --bundle-engine
+
+      - name: Cache on-device models
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/otr-models
+          key: ${{ env.MODEL_CACHE_KEY }}-${{ runner.os }}
+
+      - name: Smoke-test the bundled engine
+        env:
+          ON_THE_RECORD_MODEL_DIR: ${{ runner.temp }}/otr-models
+        run: |
+          engine="dist/On The Record.app/Contents/Resources/engine/on-the-record"
+          "$engine" --version
+          "$engine" test-transcription
+          printf '%s\n' '{"id":"p","command":"ping"}' '{"id":"s","command":"shutdown"}' | "$engine" engine | tee engine.log
+          grep -q '"event": "pong"' engine.log
+          codesign --verify --deep --strict "dist/On The Record.app"
+
+      - name: Package
+        run: |
+          mkdir -p release
+          ditto -c -k --sequesterRsrc --keepParent "dist/On The Record.app" "release/OnTheRecord-$VERSION-macos-${{ matrix.arch }}.zip"
+          tar -C dist -czf "release/on-the-record-$VERSION-macos-${{ matrix.arch }}.tar.gz" on-the-record
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (x86_64)
+    needs: [version, test]
+    # Built against the oldest supported Ubuntu (glibc 2.35) so the binary runs on more distributions.
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group build
+
+      - name: Build the command-line app
+        run: uv run --group build python scripts/build_cli_bundle.py
+
+      - name: Cache on-device models
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/otr-models
+          key: ${{ env.MODEL_CACHE_KEY }}-${{ runner.os }}
+
+      - name: Smoke-test the build
+        env:
+          ON_THE_RECORD_MODEL_DIR: ${{ runner.temp }}/otr-models
+        run: |
+          app=dist/on-the-record/on-the-record
+          "$app" --version
+          "$app" test-transcription
+          printf '%s\n' '{"id":"p","command":"ping"}' '{"id":"s","command":"shutdown"}' | "$app" engine | tee engine.log
+          grep -q '"event": "pong"' engine.log
+
+      - name: Package
+        run: |
+          mkdir -p release
+          tar -C dist -czf "release/on-the-record-$VERSION-linux-x86_64.tar.gz" on-the-record
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
+          path: release/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (x64)
+    needs: [version, test]
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group build
+
+      - name: Build the command-line app
+        run: uv run --group build python scripts/build_windows_exe.py
+
+      - name: Build the tray app
+        run: uv run --group build python scripts/build_windows_tray.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        run: ./scripts/build_windows_installer.ps1 -Version $env:VERSION
+
+      - name: Cache on-device models
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/otr-models
+          key: ${{ env.MODEL_CACHE_KEY }}-${{ runner.os }}
+
+      - name: Smoke-test the command-line app
+        env:
+          ON_THE_RECORD_MODEL_DIR: ${{ runner.temp }}/otr-models
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./dist/on-the-record.exe --version
+          ./dist/on-the-record.exe test-transcription
+
+      - name: Package
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item "dist/installer/OnTheRecord-Setup-$env:VERSION.exe" release/
+          Copy-Item "dist/on-the-record.exe" "release/on-the-record-$env:VERSION-windows-x64.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    if: github.ref_type == 'tag'
+    needs: [version, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Checksums and release notes
+        run: |
+          (cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          sed "s/{{VERSION}}/$VERSION/g" .github/release-notes.md > release-notes.md
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: On The Record ${{ needs.version.outputs.version }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: release/*
+          fail_on_unmatched_files: true

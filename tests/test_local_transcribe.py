@@ -515,6 +515,36 @@ def test_ensure_model_single_file(tmp_path):
     assert (target / "voice.onnx").read_bytes() == b"emb"
 
 
+def test_download_falls_back_to_certifi_when_system_certificates_fail(monkeypatch):
+    import ssl
+    import urllib.error
+
+    calls = []
+
+    def fake_urlopen(url, timeout, context=None):
+        calls.append(context)
+        if context is None:
+            raise urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate"))
+        return "response"
+
+    monkeypatch.setattr(lt.urllib.request, "urlopen", fake_urlopen)
+
+    assert lt._open_url("https://example.invalid/model") == "response"
+    assert calls[0] is None and isinstance(calls[1], ssl.SSLContext)
+
+
+def test_download_does_not_retry_other_network_errors(monkeypatch):
+    import urllib.error
+
+    def fake_urlopen(url, timeout, context=None):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lt.urllib.request, "urlopen", fake_urlopen)
+
+    with pytest.raises(urllib.error.URLError):
+        lt._open_url("https://example.invalid/model")
+
+
 def test_ensure_model_refuses_path_traversal(tmp_path):
     archive = tmp_path / "evil.tar.bz2"
     _make_archive(archive, {"../escaped.txt": b"x"})

@@ -51,6 +51,18 @@ Real environment variables take precedence over `.env` values when running from 
 
 ## Install
 
+### Download an app
+
+Each [GitHub release](../../releases) has ready-made apps; no Python or uv needed:
+
+- **Windows:** `OnTheRecord-Setup-<version>.exe` (tray app installer) or `on-the-record-<version>-windows-x64.exe` (command line)
+- **macOS 13+:** `OnTheRecord-<version>-macos-arm64.zip` (Apple Silicon) or `-macos-x86_64.zip` (Intel), plus command-line `.tar.gz` builds
+- **Linux x86_64:** `on-the-record-<version>-linux-x86_64.tar.gz` (command line; glibc 2.35+, PulseAudio or PipeWire)
+
+The apps are not code-signed: on Windows choose **More info → Run anyway** if SmartScreen warns; on macOS use **System Settings → Privacy & Security → Open Anyway** on first launch. The release notes have the details.
+
+### From source
+
 ```bash
 git clone https://github.com/your-username/on-the-record.git
 cd on-the-record
@@ -76,8 +88,11 @@ on-the-record start
 # See available capture devices
 uv run on-the-record list-devices
 
-# Check audio levels without spending API credits
+# Check audio levels
 uv run on-the-record test-audio
+
+# Check on-device transcription (downloads the model on first use)
+uv run on-the-record test-transcription
 
 # Start recording and transcribing
 uv run on-the-record start
@@ -174,12 +189,13 @@ Multi-Output Devices can disable the normal macOS volume keys. Adjust volume in 
 
 ## macOS Menu Bar App
 
-The repo now includes a local native menu bar app. It is a Swift/AppKit shell that launches the Python engine from this checkout with `uv`, so it is installable for local use but not yet a fully self-contained distributable app.
+The menu bar app is a Swift/AppKit shell around the Python engine. Release builds (see [Releases](#releases)) bundle the engine inside the app, so they run without Python, uv or this checkout.
 
 Build it on macOS:
 
 ```bash
-scripts/build_macos_app.sh
+scripts/build_macos_app.sh                   # runs the engine from this checkout with uv
+scripts/build_macos_app.sh --bundle-engine   # self-contained, like the release build
 ```
 
 Launch it:
@@ -317,6 +333,13 @@ Options:
 ```
 
 ```text
+on-the-record test-transcription [--no-diarize]
+
+Download the on-device model if needed and transcribe its sample clip, to check
+that on-device transcription works on this machine.
+```
+
+```text
 on-the-record config obsidian [OPTIONS]
 
 Options:
@@ -400,6 +423,25 @@ powershell -File scripts\build_windows_installer.ps1   # -> dist\installer\OnThe
 ```
 
 The installer ([Inno Setup](https://jrsoftware.org/isdl.php), `iscc.exe` must be on PATH) adds a Start Menu shortcut and an uninstaller. The exe is unsigned, so expect a SmartScreen prompt on first run.
+
+## Releases
+
+`.github/workflows/release.yml` builds the apps on GitHub Actions and publishes a GitHub release:
+
+1. Bump the version in `pyproject.toml` and `src/on_the_record/__init__.py` and commit.
+2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`. The workflow stops if the tag and the version differ.
+
+It runs the tests, then builds and checks on each platform:
+
+| Platform | Built with | Release files |
+| --- | --- | --- |
+| Windows x64 | `build_windows_exe.py`, `build_windows_tray.py`, Inno Setup | tray app installer, command-line `.exe` |
+| macOS arm64 and x86_64 | `build_macos_app.sh --bundle-engine` | menu bar app `.zip`, command-line `.tar.gz` |
+| Linux x86_64 (Ubuntu 22.04) | `build_cli_bundle.py` | command-line `.tar.gz` |
+
+Each build runs `test-transcription` (and an engine `ping` where there is an engine) on the packaged app before anything is published, and the release gets a `SHA256SUMS.txt`. Run the workflow by hand from the Actions tab to build the apps as workflow artifacts without publishing a release. Release builds never bundle `.env`. The apps are not code-signed or notarized.
+
+To build the macOS/Linux command-line app locally: `uv run --group build python scripts/build_cli_bundle.py` (output in `dist/on-the-record/`).
 
 ## Development
 

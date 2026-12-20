@@ -31,9 +31,16 @@ uv run --group benchmark python scripts/benchmark_local_stt.py
 uv sync --group build
 uv run python scripts/build_windows_exe.py    # headless CLI -> dist/on-the-record.exe
 uv run python scripts/build_windows_tray.py   # tray app    -> dist/On The Record.exe
-powershell -File scripts\build_windows_installer.ps1   # Inno Setup (auto-finds ISCC.exe)
-scripts/build_macos_app.sh                     # macOS menu bar -> dist/On The Record.app
+powershell -File scripts\build_windows_installer.ps1 [-Version X.Y.Z]   # Inno Setup (auto-finds ISCC.exe)
+uv run --group build python scripts/build_cli_bundle.py   # macOS/Linux CLI + engine folder -> dist/on-the-record/
+scripts/build_macos_app.sh                     # macOS menu bar -> dist/On The Record.app (engine via uv from this checkout)
+scripts/build_macos_app.sh --bundle-engine     # self-contained app with the engine inside (release build)
+
+# Check on-device transcription end to end (also what CI runs on packaged builds)
+uv run on-the-record test-transcription
 ```
+
+**Releases**: `.github/workflows/release.yml` runs on `v*` tags (or by hand for artifacts only): tests on macOS, then builds and smoke-tests Windows, macOS (arm64 + x86_64) and Linux (x86_64, Ubuntu 22.04), then publishes the GitHub release. The tag must equal the version in both `pyproject.toml` and `src/on_the_record/__init__.py`. CI uses Python 3.12 because the locked NumPy 1.26 has no wheels for newer Pythons. Release builds must never bundle `.env`.
 
 No lint or type-check commands are configured in pyproject.toml.
 
@@ -41,7 +48,7 @@ No lint or type-check commands are configured in pyproject.toml.
 
 | Command | Module | Purpose |
 |---------|--------|---------|
-| `on-the-record` | `cli:main` | User-facing CLI (`start`, `list-devices`, `test-audio`, `config obsidian`) |
+| `on-the-record` | `cli:main` | User-facing CLI (`start`, `study`, `list-devices`, `test-audio`, `test-transcription`, `config obsidian`); its `engine` subcommand is the engine bundled in the release macOS app |
 | `on-the-record-engine` | `app_engine:main` | JSON-lines bridge for the macOS Swift app (stdin commands → stdout events) |
 | `on-the-record-tray` | `tray:main` | Windows system tray app |
 
