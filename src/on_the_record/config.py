@@ -8,11 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# Transcription backends: "local" runs NVIDIA Parakeet on this machine (free,
+# English); "openai" sends audio to the OpenAI API and needs OPENAI_API_KEY.
+PROVIDERS = ("local", "openai")
+DEFAULT_PROVIDER = "local"
+
+
 @dataclass(frozen=True)
 class Config:
     """Runtime configuration loaded from environment and CLI flags."""
 
-    # OpenAI
+    # OpenAI (only needed when provider == "openai")
     api_key: str
 
     # Audio capture
@@ -32,8 +38,10 @@ class Config:
     output_path: str = ""
     output_format: str = "txt"  # txt | md | json
 
-    # Model
+    # Transcription
     model: str = "gpt-4o-transcribe"
+    provider: str = DEFAULT_PROVIDER
+    diarize: bool = True
 
 
 def _api_key_setup_hint(os_name: str | None = None) -> str:

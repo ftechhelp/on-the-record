@@ -176,3 +176,34 @@ def test_recording_session_reports_a_failed_flush_and_still_finishes():
     assert result.total_segments == 0
     assert writer.finalized is True
     assert ("transcription_failed", {"chunk_index": 1, "error": "decoder crashed"}) in events
+
+
+def test_create_transcriber_openai_returns_the_api_function():
+    from on_the_record.recording import create_transcriber
+    from on_the_record.transcribe import transcribe_chunk
+
+    assert create_transcriber("openai") is transcribe_chunk
+
+
+def test_create_transcriber_local_loads_the_model_first(monkeypatch):
+    from on_the_record import local_transcribe
+    from on_the_record.recording import create_transcriber
+
+    loaded = []
+    monkeypatch.setattr(local_transcribe.LocalTranscriber, "load", lambda self: loaded.append(self))
+    progress = lambda name, done, total: None  # noqa: E731
+
+    transcriber = create_transcriber("local", diarize=False, progress=progress)
+
+    assert loaded == [transcriber]
+    assert transcriber.diarize is False
+    assert transcriber.progress is progress
+
+
+def test_create_transcriber_rejects_unknown_providers():
+    import pytest
+
+    from on_the_record.recording import create_transcriber
+
+    with pytest.raises(ValueError, match="Unknown transcription provider"):
+        create_transcriber("whisper")

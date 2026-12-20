@@ -1,6 +1,8 @@
 import AppKit
 
 struct AppSettings {
+    /// "local" (on-device Parakeet, the default) or "openai".
+    var provider: String
     var apiKey: String
     var geminiAPIKey: String
     var outputDirectory: String
@@ -26,7 +28,13 @@ final class SettingsWindowController: NSWindowController {
     var onStop: (() -> Void)?
     var onChooseOutputFolder: (() -> Void)?
 
+    private static let providerTitles = [
+        "local": "On-device (free, English)",
+        "openai": "OpenAI (needs an API key)",
+    ]
+
     private let statusLabel = NSTextField(labelWithString: "Engine not started")
+    private let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let apiKeyField = NSSecureTextField(frame: .zero)
     private let geminiKeyField = NSSecureTextField(frame: .zero)
     private let outputField = NSTextField(frame: .zero)
@@ -61,6 +69,7 @@ final class SettingsWindowController: NSWindowController {
 
     var currentSettings: AppSettings {
         AppSettings(
+            provider: selectedProvider(),
             apiKey: apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             geminiAPIKey: geminiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             outputDirectory: (outputField.stringValue as NSString).expandingTildeInPath,
@@ -76,6 +85,7 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func apply(_ settings: AppSettings) {
+        providerPopup.selectItem(withTitle: Self.providerTitles[settings.provider] ?? Self.providerTitles["local"]!)
         apiKeyField.stringValue = settings.apiKey
         geminiKeyField.stringValue = settings.geminiAPIKey
         outputField.stringValue = settings.outputDirectory
@@ -124,7 +134,8 @@ final class SettingsWindowController: NSWindowController {
         rootStack.addArrangedSubview(titleLabel)
         rootStack.addArrangedSubview(statusLabel)
 
-        apiKeyField.placeholderString = "OpenAI API key"
+        providerPopup.addItems(withTitles: [Self.providerTitles["local"]!, Self.providerTitles["openai"]!])
+        apiKeyField.placeholderString = "OpenAI API key (only for OpenAI transcription)"
         geminiKeyField.placeholderString = "Gemini API key"
         outputField.placeholderString = "Output folder"
         sourcePopup.addItems(withTitles: ["Both", "System Only", "Microphone Only"])
@@ -132,6 +143,7 @@ final class SettingsWindowController: NSWindowController {
         chunkField.placeholderString = "15"
         geminiModelField.placeholderString = "gemini-3-flash-preview"
 
+        rootStack.addArrangedSubview(labeledRow("Transcription", providerPopup))
         rootStack.addArrangedSubview(labeledRow("OpenAI API key", apiKeyField))
         rootStack.addArrangedSubview(labeledRow("Gemini API key", geminiKeyField))
         rootStack.addArrangedSubview(labeledRow("Output folder", outputFolderRow()))
@@ -224,6 +236,10 @@ final class SettingsWindowController: NSWindowController {
         let existing = textView.string
         textView.string = existing.isEmpty ? message : existing + "\n" + message
         textView.scrollToEndOfDocument(nil)
+    }
+
+    private func selectedProvider() -> String {
+        Self.providerTitles.first { $0.value == providerPopup.selectedItem?.title }?.key ?? "local"
     }
 
     private func selectedSourceMode() -> String {

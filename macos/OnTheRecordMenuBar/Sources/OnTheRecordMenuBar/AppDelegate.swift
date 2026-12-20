@@ -162,9 +162,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func startRecording() {
         settings = windowController?.currentSettings ?? settings
-        guard !settings.apiKey.isEmpty else {
+        if settings.provider == "openai" && settings.apiKey.isEmpty {
             showWindow()
-            showAlert("Add your OpenAI API key", detail: "Save an API key before starting a recording from the app.")
+            showAlert(
+                "Add your OpenAI API key",
+                detail: "Save an API key, or choose on-device transcription, before starting a recording."
+            )
             return
         }
         if settings.studyDocEnabled && settings.geminiAPIKey.isEmpty {
@@ -183,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setRecording(true, status: "Starting recording")
 
         let payload: JSONDictionary = [
+            "provider": settings.provider,
             "api_key": settings.apiKey,
             "output_path": transcriptPath,
             "format": settings.format,
@@ -254,6 +258,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appendLog("Engine ready")
         case "start_accepted":
             setRecording(true, status: "Recording")
+        case "model_loading":
+            setRecording(true, status: "Loading on-device model")
+            appendLog("Loading on-device transcription model")
+        case "model_download_progress":
+            let percent = event["percent"] as? Int ?? 0
+            setRecording(true, status: "Downloading model \(percent)% (first recording only)")
+            if percent % 25 == 0 {
+                appendLog("Downloading \(event["file"] as? String ?? "model"): \(percent)%")
+            }
+        case "model_ready":
+            if event["downloaded"] as? Bool == true {
+                appendLog("Transcription model downloaded and ready")
+            }
+            setRecording(true, status: "Starting recording")
+        case "recording_cancelled":
+            setRecording(false, status: "Cancelled")
+            appendLog("Recording cancelled before it started")
         case "recording_started":
             setRecording(true, status: "Recording")
         case "transcription_started":
@@ -341,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func saveSettings(_ newSettings: AppSettings, showConfirmation: Bool = true) {
         settings = newSettings
+        UserDefaults.standard.set(newSettings.provider, forKey: "provider")
         UserDefaults.standard.set(newSettings.outputDirectory, forKey: "outputDirectory")
         UserDefaults.standard.set(newSettings.format, forKey: "format")
         UserDefaults.standard.set(newSettings.sourceMode, forKey: "sourceMode")
@@ -365,6 +387,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var loadedSettings = AppDelegate.defaultSettings()
         loadedSettings.apiKey = KeychainStore.read(account: "OPENAI_API_KEY") ?? ""
         loadedSettings.geminiAPIKey = KeychainStore.read(account: "GEMINI_API_KEY") ?? ""
+        if let provider = defaults.string(forKey: "provider"), ["local", "openai"].contains(provider) {
+            loadedSettings.provider = provider
+        }
         loadedSettings.outputDirectory = defaults.string(forKey: "outputDirectory") ?? loadedSettings.outputDirectory
         loadedSettings.format = defaults.string(forKey: "format") ?? loadedSettings.format
         loadedSettings.sourceMode = defaults.string(forKey: "sourceMode") ?? loadedSettings.sourceMode
@@ -391,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .path ?? FileManager.default.currentDirectoryPath
 
         return AppSettings(
+            provider: "local",
             apiKey: "",
             geminiAPIKey: "",
             outputDirectory: outputDirectory,

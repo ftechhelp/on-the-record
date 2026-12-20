@@ -458,12 +458,8 @@ dependencies = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'" },
     { name = "pystray", marker = "sys_platform == 'win32'" },
-    { name = "soundcard" },
-]
-
-[package.optional-dependencies]
-local = [
     { name = "sherpa-onnx" },
+    { name = "soundcard" },
 ]
 
 [package.dev-dependencies]
@@ -489,10 +485,9 @@ requires-dist = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "pystray", marker = "sys_platform == 'win32'", specifier = ">=0.19" },
-    { name = "sherpa-onnx", marker = "extra == 'local'", specifier = ">=2.0.4" },
+    { name = "sherpa-onnx", specifier = ">=2.0.4" },
     { name = "soundcard", specifier = ">=0.4.3" },
 ]
-provides-extras = ["local"]
 
 [package.metadata.requires-dev]
 benchmark = [

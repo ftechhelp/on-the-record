@@ -23,8 +23,10 @@ from on_the_record.config import (
     DEFAULT_CHUNK_SECONDS,
     DEFAULT_FORMAT,
     DEFAULT_MODEL,
+    DEFAULT_PROVIDER,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_SILENCE_THRESHOLD,
+    PROVIDERS,
     load_api_key,
 )
 from on_the_record.obsidian import (
@@ -35,7 +37,7 @@ from on_the_record.obsidian import (
     load_obsidian_config,
     save_obsidian_config,
 )
-from on_the_record.recording import CAPTURE_POLL_INTERVAL, RecordingSession
+from on_the_record.recording import CAPTURE_POLL_INTERVAL, RecordingSession, create_transcriber
 from on_the_record.study import (
     DEFAULT_GEMINI_MODEL,
     load_gemini_api_key,
@@ -251,22 +253,23 @@ def _setup_logging() -> None:
 
 def _load_local_transcriber(*, diarize: bool):
     """Create the on-device transcriber, downloading models on first use."""
+    logger.info("Loading the on-device transcription model (the first run downloads ~530 MB) …")
     try:
-        from on_the_record.local_transcribe import LocalTranscriber
-
-        transcriber = LocalTranscriber(diarize=diarize)
-        logger.info("Loading local Parakeet model (the first run downloads ~530 MB) …")
-        transcriber.load()
+        return create_transcriber("local", diarize=diarize)
     except Exception as exc:
-        print(f"Error: could not start local transcription: {exc}", file=sys.stderr)
+        print(
+            f"Error: could not start on-device transcription: {exc}\n"
+            "To use the OpenAI API instead, pass --provider openai.",
+            file=sys.stderr,
+        )
         sys.exit(1)
-    return transcriber
 
 
 def _cmd_start(args: argparse.Namespace) -> None:
     """Main recording + transcription loop."""
     include_system_audio, include_microphone = _resolve_audio_sources(args)
-    local = getattr(args, "provider", "openai") == "local"
+    provider = getattr(args, "provider", DEFAULT_PROVIDER)
+    local = provider == "local"
     # Fail on a missing key or model before touching audio devices.
     if local:
         api_key = ""
@@ -306,6 +309,8 @@ def _cmd_start(args: argparse.Namespace) -> None:
         output_path=str(path),
         output_format=args.format,
         model=model,
+        provider=provider,
+        diarize=args.diarize,
     )
 
     logger.info("on-the-record v%s", __version__)
@@ -734,31 +739,31 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     start.add_argument(
         "--provider",
-        choices=("openai", "local"),
-        default="openai",
+        choices=PROVIDERS,
+        default=DEFAULT_PROVIDER,
         help=(
-            "Transcription backend: 'openai' (needs OPENAI_API_KEY) or 'local' "
-            "(free, on-device Parakeet, English; install with `uv sync --extra local`; "
-            "downloads ~530 MB of models on first use). Default: openai."
+            "Transcription backend: 'local' runs NVIDIA Parakeet on this machine "
+            "(free, English; downloads ~530 MB of models on first use), 'openai' "
+            f"uses the OpenAI API and needs OPENAI_API_KEY. Default: {DEFAULT_PROVIDER}."
         ),
     )
     start.add_argument(
         "-m",
         "--model",
         default=DEFAULT_MODEL,
-        help=f"OpenAI model (default: {DEFAULT_MODEL}). Ignored with --provider local.",
+        help=f"OpenAI model for --provider openai (default: {DEFAULT_MODEL}).",
     )
     start.add_argument(
         "--diarize",
         action="store_true",
         default=True,
-        help="Enable speaker diarization (default: enabled).",
+        help="Label speakers (default: enabled).",
     )
     start.add_argument(
         "--no-diarize",
         action="store_false",
         dest="diarize",
-        help="Disable speaker diarization.",
+        help="Do not label speakers.",
     )
     start.add_argument(
         "--study-doc",

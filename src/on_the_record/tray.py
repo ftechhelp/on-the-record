@@ -13,9 +13,13 @@ thread via ``icon.run_detached()``. Menu callbacks fire on the pystray thread
 and marshal any GUI work onto the Tk thread with ``root.after(0, ...)``. The
 recording itself runs on its own daemon thread.
 
-Secrets (OpenAI / Gemini API keys) live in Windows Credential Manager via the
-``keyring`` library; non-secret options live in ``settings.json`` under
-``%APPDATA%/On The Record``.
+Transcription runs on-device by default (NVIDIA Parakeet; the model is
+downloaded once, ~530 MB, on the first recording). OpenAI is an opt-in
+alternative in Settings.
+
+Secrets (OpenAI / Gemini API keys, both optional) live in Windows Credential
+Manager via the ``keyring`` library; non-secret options live in
+``settings.json`` under ``%APPDATA%/On The Record``.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from on_the_record.app_engine import build_config, build_study_options
-from on_the_record.config import load_dotenv
+from on_the_record.config import DEFAULT_PROVIDER, PROVIDERS, Config, load_dotenv
 from on_the_record.obsidian import (
     ObsidianConfig,
     clear_obsidian_config,
@@ -42,7 +46,7 @@ from on_the_record.obsidian import (
     load_obsidian_config,
     save_obsidian_config,
 )
-from on_the_record.recording import RecordingSession
+from on_the_record.recording import RecordingSession, create_transcriber
 from on_the_record.study import DEFAULT_GEMINI_MODEL, write_named_study_document
 
 APP_NAME = "On The Record"
@@ -53,6 +57,11 @@ GEMINI_ACCOUNT = "GEMINI_API_KEY"
 FORMATS = ("txt", "md", "json")
 SOURCE_MODES = ("both", "system", "microphone")
 MIN_CHUNK_SECONDS = 5
+# Settings labels for the transcription providers.
+PROVIDER_LABELS = {
+    "local": "On-device (free, English)",
+    "openai": "OpenAI (needs an API key)",
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -65,6 +74,7 @@ class AppSettings:
     """Non-secret recording options persisted to ``settings.json``."""
 
     output_directory: str = ""
+    provider: str = DEFAULT_PROVIDER  # local | openai
     format: str = "txt"
     source_mode: str = "both"  # both | system | microphone
     chunk_seconds: int = 15
@@ -124,6 +134,8 @@ def load_settings() -> AppSettings:
             setattr(settings, key, value)
     if not settings.output_directory:
         settings.output_directory = str(_default_output_directory())
+    if settings.provider not in PROVIDERS:
+        settings.provider = DEFAULT_PROVIDER
     settings.chunk_seconds = max(MIN_CHUNK_SECONDS, int(settings.chunk_seconds))
     return settings
 
@@ -189,6 +201,7 @@ def _build_payload(
 ) -> dict[str, Any]:
     """Assemble the start-recording payload consumed by :func:`build_config`."""
     return {
+        "provider": settings.provider,
         "api_key": openai_key,
         "output_path": output_path,
         "format": settings.format,
@@ -233,14 +246,16 @@ class RecordingController:
     def start(self, payload: dict[str, Any], study_options: dict[str, Any]) -> None:
         if self.is_recording:
             raise RuntimeError("Recording is already running.")
-        config = build_config(payload)  # raises ValueError if the key is missing
-        session = RecordingSession(config, event_callback=self._on_event)
-        self._session = session
+        # Raises ValueError for the OpenAI provider without an API key.
+        config = build_config(payload)
+        self._session = None
         self._stop_requested = False
         self.last_output_path = config.output_path
+        # The model loads (and on first use downloads) on the recording
+        # thread, so the tray menu stays responsive.
         self._thread = threading.Thread(
             target=self._run,
-            args=(session, study_options),
+            args=(config, study_options),
             name="tray-recording",
             daemon=True,
         )
@@ -251,14 +266,40 @@ class RecordingController:
         if self._session is not None:
             self._session.request_stop()
 
-    def _run(self, session: RecordingSession, study_options: dict[str, Any]) -> None:
+    def _prepare_transcriber(self, config: Config):
+        """Load the transcription backend, reporting a first-run model download."""
+        downloading = False
+
+        def progress(name: str, done: int, total: int) -> None:
+            nonlocal downloading
+            if not downloading:
+                downloading = True
+                self._on_event("model_download_started", {"total_mb": round(total / 1e6)})
+            if total:
+                self._on_event("model_download_progress", {"file": name, "percent": done * 100 // total})
+
+        transcribe = create_transcriber(config.provider, diarize=config.diarize, progress=progress)
+        self._on_event("model_ready", {"downloaded": downloading})
+        return transcribe
+
+    def _run(self, config: Config, study_options: dict[str, Any]) -> None:
+        session = None
         try:
+            transcribe = self._prepare_transcriber(config)
+            if self._stop_requested:
+                self._on_event("recording_cancelled", {})
+                return
+            session = RecordingSession(config, transcribe=transcribe, event_callback=self._on_event)
+            self._session = session
+            if self._stop_requested:  # stop arrived while the session was being set up
+                self._on_event("recording_cancelled", {})
+                return
             result = session.run()
         except Exception as exc:  # surfaced to the user as a notification
             self._on_event("recording_error", {"error": str(exc)})
             return
         finally:
-            if self._session is session:
+            if session is not None and self._session is session:
                 self._session = None
         self._maybe_generate_study_document(result, study_options)
         self._on_event(
@@ -464,7 +505,21 @@ class TrayApp:
     # -- recording event callback (runs on the recording thread) ------------- #
 
     def _on_recording_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        if event_type == "recording_started":
+        if event_type == "model_download_started":
+            self._notify(
+                "Downloading the on-device transcription model "
+                f"(~{payload.get('total_mb') or 500} MB, first recording only)…"
+            )
+        elif event_type == "model_download_progress":
+            if self.icon is not None:
+                self.icon.title = f"{APP_NAME} — Downloading model {payload.get('percent', 0)}%"
+        elif event_type == "model_ready":
+            if payload.get("downloaded"):
+                self._notify("Transcription model ready — recording now.")
+        elif event_type == "recording_cancelled":
+            self._refresh(recording=False)
+            self._notify("Recording cancelled.")
+        elif event_type == "recording_started":
             self._refresh(recording=True)
             self._notify("Recording started.")
         elif event_type == "recording_finished":
@@ -500,9 +555,15 @@ class TrayApp:
         payload = _build_payload(self.settings, openai_key, gemini_key, output_path)
         try:
             self.controller.start(payload, build_study_options(payload))
-        except ValueError:
-            self._notify("Set your OpenAI API key in Settings before recording.")
-            self._ui(self._open_settings_window)
+        except ValueError as exc:
+            if self.settings.provider == "openai":
+                self._notify(
+                    "Set your OpenAI API key in Settings, or switch to on-device "
+                    "transcription, before recording."
+                )
+                self._ui(self._open_settings_window)
+            else:
+                self._notify(f"Could not start recording: {exc}")
         except Exception as exc:
             self._notify(f"Could not start recording: {exc}")
         else:
@@ -655,6 +716,9 @@ class SettingsWindow:
         row = 0
 
         # Variables (seeded from current settings + Credential Manager).
+        self.provider_var = tk.StringVar(
+            value=PROVIDER_LABELS.get(settings.provider, PROVIDER_LABELS[DEFAULT_PROVIDER])
+        )
         self.openai_var = tk.StringVar(value=effective_secret(OPENAI_ACCOUNT))
         self.gemini_var = tk.StringVar(value=effective_secret(GEMINI_ACCOUNT))
         self.output_var = tk.StringVar(value=settings.output_directory)
@@ -680,6 +744,16 @@ class SettingsWindow:
         def add_label(text: str) -> None:
             nonlocal row
             ttk.Label(frame, text=text).grid(row=row, column=0, sticky="w", pady=(6, 0))
+
+        add_label("Transcription")
+        ttk.Combobox(
+            frame,
+            textvariable=self.provider_var,
+            values=list(PROVIDER_LABELS.values()),
+            state="readonly",
+            width=28,
+        ).grid(row=row, column=1, columnspan=2, sticky="w", pady=(6, 0))
+        row += 1
 
         add_label("OpenAI API key")
         ttk.Entry(frame, textvariable=self.openai_var, show="•", width=44).grid(
@@ -800,8 +874,13 @@ class SettingsWindow:
         except (TypeError, ValueError):
             chunk = MIN_CHUNK_SECONDS
 
+        provider = next(
+            (key for key, label in PROVIDER_LABELS.items() if label == self.provider_var.get()),
+            DEFAULT_PROVIDER,
+        )
         settings = AppSettings(
             output_directory=self.output_var.get().strip() or str(_default_output_directory()),
+            provider=provider,
             format=self.format_var.get() or "txt",
             source_mode=self.source_var.get() or "both",
             chunk_seconds=chunk,

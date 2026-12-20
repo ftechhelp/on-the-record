@@ -146,6 +146,7 @@ ASR_MODELS: dict[str, tuple[ModelSpec, str]] = {
     "parakeet-v3": (PARAKEET_V3, "parakeet-tdt-0.6b-v3"),  # 25 languages; see module docstring
 }
 DEFAULT_ASR_MODEL = "parakeet-v2"
+DEFAULT_MODEL_NAME = ASR_MODELS[DEFAULT_ASR_MODEL][1]
 
 PYANNOTE_SEGMENTATION = ModelSpec(
     name="sherpa-onnx-pyannote-segmentation-3-0",

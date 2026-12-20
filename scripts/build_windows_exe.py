@@ -41,6 +41,13 @@ def main() -> int:
         str(SRC_DIR),
         "--hidden-import",
         "on_the_record.audio",
+        # On-device transcription: sherpa-onnx ships its native libraries
+        # (onnxruntime, sherpa-onnx C API) inside the package. Models are
+        # downloaded at runtime, not bundled.
+        "--hidden-import",
+        "on_the_record.local_transcribe",
+        "--collect-all",
+        "sherpa_onnx",
         *env_data_args,
         "--collect-submodules",
         "soundcard",

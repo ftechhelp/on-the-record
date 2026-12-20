@@ -1,7 +1,7 @@
 [project]
 name = "on-the-record"
 version = "0.1.0"
-description = "CLI tool that captures system audio and transcribes it with speaker diarization using OpenAI"
+description = "Captures system audio and transcribes it with speaker labels, on-device by default (NVIDIA Parakeet) or with OpenAI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -9,18 +9,13 @@ dependencies = [
     "soundcard>=0.4.3",
     "numpy>=1.24.0",
     "openai>=1.30.0",
+    "sherpa-onnx>=2.0.4",
     "pyobjc-framework-ScreenCaptureKit>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-CoreMedia>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
     "pystray>=0.19; sys_platform == 'win32'",
     "pillow>=10.0; sys_platform == 'win32'",
     "keyring>=24.0; sys_platform == 'win32'",
-]
-
-[project.optional-dependencies]
-# On-device transcription with NVIDIA Parakeet (prototype): uv sync --extra local
-local = [
-    "sherpa-onnx>=2.0.4",
 ]
 
 [project.scripts]

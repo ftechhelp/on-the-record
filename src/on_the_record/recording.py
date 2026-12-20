@@ -27,6 +27,32 @@ _CAPTURE_COMPLETE = object()
 RecordingEventCallback = Callable[[str, dict[str, Any]], None]
 WriterFactory = Callable[[str, str], Any]
 TranscribeFunction = Callable[..., tuple[list[TranscriptSegment], UsageInfo]]
+DownloadProgress = Callable[[str, int, int], None]  # (model file, bytes done, bytes total)
+
+
+def create_transcriber(
+    provider: str,
+    *,
+    diarize: bool = True,
+    progress: DownloadProgress | None = None,
+) -> TranscribeFunction:
+    """Return a ready-to-use transcribe function for *provider*.
+
+    ``"openai"`` returns :func:`transcribe_chunk`.  ``"local"`` builds a
+    :class:`~on_the_record.local_transcribe.LocalTranscriber` and loads its
+    models, downloading them first if needed (~530 MB, once; *progress*
+    reports the bytes), so call this before recording starts.  Create one
+    per recording: it keeps track of the speakers heard.
+    """
+    if provider == "openai":
+        return transcribe_chunk
+    if provider != "local":
+        raise ValueError(f"Unknown transcription provider: {provider!r}")
+    from on_the_record.local_transcribe import LocalTranscriber
+
+    transcriber = LocalTranscriber(diarize=diarize, progress=progress)
+    transcriber.load()
+    return transcriber
 
 
 @dataclass(frozen=True)

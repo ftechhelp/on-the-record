@@ -21,6 +21,7 @@ def test_start_does_not_load_audio_before_api_key(monkeypatch):
         device=None,
         model="gpt-4o-transcribe",
         diarize=True,
+        provider="openai",
     )
     audio_loaded = False
 
@@ -74,6 +75,7 @@ def _make_args(*, study_doc: bool = False):
         microphone_only=False,
         model="gpt-4o-transcribe",
         diarize=False,
+        provider="openai",
         study_doc=study_doc,
         study_output=None,
         gemini_model="gemini-2.5-flash",
@@ -788,3 +790,49 @@ def test_parser_accepts_provider_local():
 
     assert args.provider == "local"
     assert args.diarize is False
+
+
+def test_parser_defaults_to_the_local_provider():
+    args = cli._build_parser().parse_args(["start"])
+
+    assert args.provider == "local"
+    assert cli._build_parser().parse_args(["start", "--provider", "openai"]).provider == "openai"
+
+
+def test_start_without_a_provider_uses_the_local_model_and_no_api_key(monkeypatch):
+    args = _make_args()
+    del args.provider  # e.g. a caller that predates the option
+    loaded = {}
+
+    class FakeRecorder:
+        def __init__(self, **kwargs):
+            pass
+
+        def stop(self):
+            return None
+
+        def record(self):
+            return
+            yield
+
+    def fake_load_local_transcriber(*, diarize):
+        loaded["diarize"] = diarize
+        return _FakeLocalTranscriber()
+
+    def fail_load_api_key():
+        raise AssertionError("the default provider must not require OPENAI_API_KEY")
+
+    monkeypatch.setattr(cli, "load_api_key", fail_load_api_key)
+    monkeypatch.setattr(cli, "_load_local_transcriber", fake_load_local_transcriber)
+    monkeypatch.setattr(
+        cli,
+        "_load_audio_module",
+        lambda: SimpleNamespace(AudioRecorder=FakeRecorder, _IS_MACOS=False, _sck_available=False),
+    )
+    monkeypatch.setattr(cli, "get_writer", lambda fmt, path: _RecordingWriter())
+    monkeypatch.setattr(cli.signal, "signal", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "load_gemini_api_key", lambda: None)
+
+    cli._cmd_start(args)
+
+    assert loaded == {"diarize": False}

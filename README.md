@@ -1,6 +1,6 @@
 # on-the-record
 
-Record system audio, your microphone, or both; transcribe it with OpenAI; and write a timestamped transcript as `txt`, `md`, or `json`.
+Record system audio, your microphone, or both; transcribe it on your own computer (free, no API key) or with OpenAI; and write a timestamped transcript with speaker labels as `txt`, `md`, or `json`.
 
 It is built as a cross-platform CLI for meetings, lectures, calls, videos, and any other audio playing through your computer. After transcription, it can optionally ask Gemini to turn the transcript into a Markdown study document and copy that note into an Obsidian vault.
 
@@ -10,9 +10,10 @@ It is built as a cross-platform CLI for meetings, lectures, calls, videos, and a
 - Streams audio in chunks so recording can continue while transcription runs.
 - Uses native ScreenCaptureKit on macOS 13+.
 - Uses WASAPI loopback on Windows and PulseAudio/PipeWire monitor sources on Linux.
-- Supports speaker diarization through OpenAI transcription models.
-- Can instead transcribe English for free on-device with NVIDIA Parakeet (prototype, CLI only; see [Free on-device transcription](#free-on-device-transcription-prototype)).
-- Skips silent chunks to reduce API cost.
+- Transcribes on-device by default with NVIDIA Parakeet: free, private, no API key (English; see [Transcription](#transcription-on-device-by-default-openai-optional)).
+- Labels speakers, consistently across the whole recording.
+- Can use the OpenAI API instead (`--provider openai`), for example for other languages.
+- Skips silent chunks.
 - Writes `txt`, `md`, or `json` transcripts.
 - Can generate Gemini Markdown study notes after recording.
 - Can export generated study notes into Obsidian.
@@ -21,10 +22,11 @@ It is built as a cross-platform CLI for meetings, lectures, calls, videos, and a
 
 - Python 3.10+
 - [uv](https://docs.astral.sh/uv/)
-- An OpenAI API key for transcription (not needed with `--provider local`)
-- A Gemini API key only if you want study-document generation
+- About 530 MB of disk space for the on-device models, downloaded on the first recording
+- Optional: an OpenAI API key, only for `--provider openai`
+- Optional: a Gemini API key, only for study-document generation
 
-Set keys in your shell:
+Set any keys you use in your shell:
 
 ```bash
 # macOS/Linux
@@ -45,7 +47,7 @@ OPENAI_API_KEY=sk-...
 GEMINI_API_KEY=...
 ```
 
-Real environment variables take precedence over `.env` values when running from source. `list-devices` and `test-audio` do not require `OPENAI_API_KEY`.
+Real environment variables take precedence over `.env` values when running from source.
 
 ## Install
 
@@ -83,6 +85,8 @@ uv run on-the-record start
 
 Press `Ctrl+C` to stop. The final buffered chunk is transcribed before the program exits.
 
+The first recording downloads the on-device models (about 530 MB) before it starts; later recordings start in a second or two.
+
 By default, transcripts are written to `./transcript_<timestamp>.txt`. If `GEMINI_API_KEY` is set, a Markdown study document is generated after a transcript with at least one segment is written.
 
 ## Common Commands
@@ -115,33 +119,33 @@ uv run on-the-record start --no-study-doc
 # Choose a study-note path
 uv run on-the-record start --study-output ./study-notes.md
 
-# Transcribe on-device for free (needs `uv sync --extra local`)
-uv run --extra local on-the-record start --provider local
+# Transcribe with the OpenAI API instead of on-device (needs OPENAI_API_KEY)
+uv run on-the-record start --provider openai
 ```
 
-## Free on-device transcription (prototype)
+## Transcription: on-device by default, OpenAI optional
 
-`--provider local` transcribes English on your own CPU with [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). There is no API cost, no OpenAI key, and no audio leaves the machine.
+By default, on-the-record transcribes English on your own CPU with [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). There is no API cost, no API key, and no audio leaves the machine. The CLI, the macOS menu bar app, and the Windows tray app all default to it.
 
 ```bash
-uv sync --extra local
-uv run --extra local on-the-record start --provider local              # with speaker labels
-uv run --extra local on-the-record start --provider local --no-diarize # text only, a little faster
+uv run on-the-record start                   # on-device, with speaker labels
+uv run on-the-record start --no-diarize      # on-device, text only, a little faster
+uv run on-the-record start --provider openai # OpenAI API (needs OPENAI_API_KEY)
 ```
 
 - The first run downloads about 530 MB of models (Parakeet int8, pyannote segmentation, TitaNet speaker embeddings) into `~/Library/Caches/on-the-record/models` on macOS, `%LOCALAPPDATA%\on-the-record\models` on Windows, or `~/.cache/on-the-record/models` on Linux. Set `ON_THE_RECORD_MODEL_DIR` to use another folder.
 - Speaker labels (`Speaker 1`, `Speaker 2`, …) stay consistent for the whole recording: each chunk's voices are matched against the voices already heard.
 - Words are never cut at chunk boundaries: each chunk is transcribed up to the last good pause, and the remainder (at most 5 s) is transcribed with the next chunk, or when you stop. Text therefore shows up a little later than with OpenAI.
-- English only for now. The multilingual Parakeet v3 (25 European languages) works with this pause-aligned chunking in the English benchmark, but it is not offered as an option yet and has not been tested on other languages.
-- Prototype limits:
-  - CLI only: the macOS menu bar app, Windows tray app and packaged executables still use OpenAI.
-  - Two similar-sounding voices can be merged into one speaker.
-  - Tested on clean read speech (LibriSpeech) and synthetic voices played through system audio, not yet on real meetings.
+- English only for now. For other languages use `--provider openai`. (The multilingual Parakeet v3 works with this pause-aligned chunking in the English benchmark, but it is not offered as an option yet and has not been tested on other languages.)
+- Known limits: two similar-sounding voices can be merged into one speaker, and long recordings can pick up a few extra speaker labels for the same person.
+- Speed and memory: on an M2 MacBook Air, each 15 s chunk takes about 1 s with speaker labels, using about 1.4 GB of memory.
+
+How it compares: on the first 15 minutes of a podcast episode with a published transcript, on-device transcription made fewer errors than the OpenAI setup (`gpt-4o-transcribe-diarize`, 15 s chunks): about 10% vs 13% word error rate, not counting filler words the transcript leaves out. Speaker labels were about as accurate within each chunk, but OpenAI's restart in every chunk, so the same person can get different labels. OpenAI took about 5 s per chunk and cost about $1.16 per audio hour.
 
 Benchmark it on your own machine (downloads ~350 MB of LibriSpeech test-clean on first use):
 
 ```bash
-uv run --extra local --group benchmark python scripts/benchmark_local_stt.py --json results.json
+uv run --group benchmark python scripts/benchmark_local_stt.py --json results.json
 ```
 
 ## Platform Setup
@@ -184,7 +188,7 @@ Launch it:
 open "dist/On The Record.app"
 ```
 
-The app appears as `OTR` in the menu bar. Use **Show On The Record** to open the companion window, save your OpenAI API key to Keychain, choose an output folder, pick `Both`, `System Only`, or `Microphone Only`, then start recording.
+The app appears as `OTR` in the menu bar. Use **Show On The Record** to open the companion window, choose an output folder, pick `Both`, `System Only`, or `Microphone Only`, then start recording. **Transcription** defaults to **On-device**; to use OpenAI instead, choose it there and save your OpenAI API key (stored in Keychain). The first on-device recording downloads the model and shows the progress in the status line.
 
 To generate study documents from the app, also save your Gemini API key in the companion window and enable **Generate Gemini study document**. The app uses `gemini-3-flash-preview` by default and writes the study document next to the transcript.
 
@@ -266,10 +270,10 @@ Options:
   --no-microphone              Capture system audio only
   --microphone-only            Capture microphone only
   --no-system-audio            Alias for --microphone-only
-  --provider {openai,local}    Transcription backend. Default: openai
-  -m, --model MODEL            OpenAI model. Default: gpt-4o-transcribe
-  --diarize                    Enable speaker diarization. Default
-  --no-diarize                 Disable speaker diarization
+  --provider {local,openai}    Transcription backend: on-device or the OpenAI API. Default: local
+  -m, --model MODEL            OpenAI model, with --provider openai. Default: gpt-4o-transcribe
+  --diarize                    Label speakers. Default
+  --no-diarize                 Do not label speakers
   --study-doc                  Generate a Gemini study document. Default when GEMINI_API_KEY is set
   --no-study-doc               Disable Gemini study documents
   --study-output PATH          Study document path. Defaults to a Gemini-titled Markdown file
@@ -367,7 +371,7 @@ uv sync --group build
 uv run python scripts/build_windows_exe.py
 ```
 
-The output is `dist/on-the-record.exe`.
+The output is `dist/on-the-record.exe`. It includes the on-device transcriber; the first recording downloads the models (about 530 MB) to `%LOCALAPPDATA%\on-the-record\models`.
 
 If a root `.env` exists during the build, it is bundled into the executable and those bundled values take precedence when the executable runs. Rebuild after changing embedded values, and treat the executable as containing those secrets.
 
@@ -379,7 +383,7 @@ The Windows counterpart to the macOS menu bar app is a Python system tray app (`
 
 When you choose **Stop Recording**, capture stops within about a second; the menu item shows **Stopping…** and a notification confirms the command registered while the final chunk is transcribed. The app notifies you when a study document starts generating and after it is written, and surfaces a dialog if recording, study-document generation, or Obsidian export fails (so the message isn't lost behind later notifications).
 
-API keys are stored in **Windows Credential Manager** (via `keyring`), and non-secret options (output folder, format, audio source, chunk size, diarization, study docs, Gemini model) are saved to `%APPDATA%\On The Record\settings.json`. Open **Settings…** to enter your OpenAI key (and optionally a Gemini key for study documents).
+Transcription defaults to **On-device**. The first recording downloads the model (about 530 MB): a notification says so, the tray tooltip shows the progress, and recording starts when it is done. To use OpenAI instead, choose it under **Transcription** in **Settings…** and enter your OpenAI key. API keys (OpenAI, and Gemini for study documents) are stored in **Windows Credential Manager** (via `keyring`), and non-secret options (transcription engine, output folder, format, audio source, chunk size, diarization, study docs, Gemini model) are saved to `%APPDATA%\On The Record\settings.json`.
 
 Run it from a checkout:
 
@@ -415,7 +419,7 @@ No lint or type-check command is configured.
 printf '%s\n' '{"id":"p","command":"ping"}' '{"id":"s","command":"shutdown"}' | uv run on-the-record-engine
 ```
 
-Supported commands currently include `ping`, `list_devices`, `start_recording`, `stop_recording`, and `shutdown`. Recording commands emit events such as `start_accepted`, `recording_started`, `transcription_started`, `segments_written`, `recording_finished`, and `recording_error`.
+Supported commands currently include `ping`, `list_devices`, `start_recording`, `stop_recording`, and `shutdown`. The `start_recording` payload takes `provider` (`local`, the default, or `openai`). Recording commands emit events such as `start_accepted`, `model_loading`, `model_download_progress`, `model_ready`, `recording_started`, `transcription_started`, `segments_written`, `recording_finished`, `recording_cancelled` (stopped while the model was loading), and `recording_error`.
 
 ## Architecture
 
@@ -424,7 +428,7 @@ platform audio capture
   -> N-second 16 kHz chunks
   -> silence detection
   -> in-memory WAV encoding
-  -> OpenAI transcription
+  -> transcription: on-device Parakeet, cut at pauses (default), or OpenAI
   -> transcript writer
   -> optional Gemini study document
   -> optional Obsidian export
@@ -438,7 +442,7 @@ Main modules:
 - `audio.py`: shared recorder and chunk behavior
 - `macos_audio.py`: ScreenCaptureKit backend
 - `transcribe.py`: OpenAI transcription integration
-- `local_transcribe.py`: on-device Parakeet transcription and speaker labels (prototype)
+- `local_transcribe.py`: on-device Parakeet transcription and speaker labels (the default)
 - `study.py`: Gemini study-document generation
 - `obsidian.py`: Obsidian export config and copy logic
 - `writer.py`: `txt`, `md`, and `json` transcript writers
